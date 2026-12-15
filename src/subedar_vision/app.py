@@ -28,6 +28,11 @@ class RobotApp:
     so construction has no side effects. A raw
     :class:`~subedar_vision.camera.grabbers.FrameGrabber` passed as ``camera``
     is automatically wrapped in a :class:`MonocularCamera`.
+
+    When ``config.fork.enabled`` is True (default) a
+    :class:`~subedar_vision.vision.fork.ForkDetector` runs after the line
+    follower on every frame; while a fork is being handled its steering
+    override replaces the follower's steering for the motor command.
     """
 
     def __init__(
@@ -39,6 +44,7 @@ class RobotApp:
         display: Optional[Display] = None,
         follower=None,
         mapper: Optional[MotorCommandMapper] = None,
+        fork_detector=None,
     ):
         self.config = config or AppConfig()
         self._camera = camera
@@ -46,6 +52,7 @@ class RobotApp:
         self._display = display
         self._follower = follower
         self._mapper = mapper
+        self._fork_detector = fork_detector
 
     # ------------------------------------------------------------------
     # Component factory (overridable in tests)
@@ -87,6 +94,17 @@ class RobotApp:
             self._mapper = MotorCommandMapper(self.config.control)
         return self._mapper
 
+    def create_fork_detector(self):
+        """Return the fork detector, or None when fork handling is disabled."""
+        if self._fork_detector is not None:
+            return self._fork_detector
+        if not self.config.fork.enabled:
+            return None
+        from .vision.fork import ForkDetector
+
+        self._fork_detector = ForkDetector(self.config.fork, self.config.line_follower)
+        return self._fork_detector
+
     # ------------------------------------------------------------------
     # Core loop
     # ------------------------------------------------------------------
@@ -111,6 +129,7 @@ class RobotApp:
         try:
             follower = self.create_follower()
             mapper = self.create_mapper()
+            fork_detector = self.create_fork_detector()
 
             camera = self.create_camera()
             gpio = self.create_gpio()
@@ -149,13 +168,33 @@ class RobotApp:
                 steering, line_err_px, debug_vis, clean_mask = follower.process_frame(
                     frame, dt, draw_debug=cfg.show_display
                 )
-                decision = mapper.decide(steering, follower.state.in_recovery, now)
+
+                # Fork zones: a confirmed fork overrides the steering until the
+                # chosen branch has been passed.
+                fork_result = None
+                if fork_detector is not None and clean_mask is not None:
+                    fork_result = fork_detector.process(
+                        clean_mask, frame=frame, debug_vis=debug_vis
+                    )
+
+                if fork_result is not None and fork_result.steering_override is not None:
+                    decision = mapper.decide(
+                        fork_result.steering_override, False, now
+                    )
+                else:
+                    decision = mapper.decide(steering, follower.state.in_recovery, now)
                 gpio.send_command(decision.command)
 
                 if frames % 30 == 0:
+                    extra = ""
+                    if fork_result is not None and fork_result.state != "idle":
+                        extra = (
+                            f" fork={fork_result.state}#{fork_result.fork_count}"
+                            f" decision={fork_result.decision}"
+                        )
                     logger.debug(
                         f"frame={frames} steer={steering:+.2f} err={line_err_px:+.1f}px "
-                        f"cmd={decision.command}"
+                        f"cmd={decision.command}{extra}"
                     )
                 frames += 1
 

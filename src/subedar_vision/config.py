@@ -14,7 +14,7 @@ GPIO, vision, control, app) can be configured independently or together via
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 
 @dataclass
@@ -27,6 +27,8 @@ class CameraConfig:
     fps: int = 30                      # Used by the GStreamer pipeline and the synthetic demo
     backend: str = "auto"              # "auto" | "opencv" | "gstreamer" | "picamera2"
     gstreamer_pipeline: Optional[str] = None  # Override the default libcamerasrc pipeline
+    synthetic_scene: str = "line"       # "line" (waving line) | "fork" (Y-fork with a marker)
+    synthetic_fork_marker: Optional[str] = "left"  # "left" | "right" | None (fork scene only)
 
 
 @dataclass
@@ -89,6 +91,91 @@ class LineFollowerConfig:
     integral_limit: float = 0.50
 
 
+# Marker colour presets (HSV lower, HSV upper) for ``--fork-marker-color``.
+# A lower hue greater than the upper hue wraps around OpenCV's 0-179 hue range
+# (used for red: 165..179 + 0..10).
+MARKER_COLOR_PRESETS: dict = {
+    "green": ((35, 80, 60), (85, 255, 255)),
+    "red": ((165, 120, 70), (10, 255, 255)),
+    "blue": ((100, 120, 60), (130, 255, 255)),
+    "yellow": ((20, 100, 100), (35, 255, 255)),
+    "orange": ((10, 120, 100), (22, 255, 255)),
+    "purple": ((130, 80, 60), (165, 255, 255)),
+}
+
+
+@dataclass
+class ForkConfig:
+    """Fork (line split) detection and branch selection (Robofest path decision).
+
+    Detection runs on the binary line mask: the top ``scan_band_ratio`` of the
+    frame is cut into ``scan_slices`` horizontal slices, and a slice counts as
+    fork evidence when it contains two valid line blobs separated by at least
+    ``min_separation_ratio`` of the frame width. A fork is latched only when
+    evidence is seen for ``confirm_frames`` consecutive frames, a single stem
+    is present below the scan band (``require_stem``) and the two branches
+    spread apart towards the top of the image (``require_divergence`` --
+    arena border lines converge towards the horizon and are rejected).
+
+    Once latched, the branch choice is locked from (in priority order): the
+    planned ``route``, a custom ``selector`` callback, a colour marker, an
+    ArUco/AprilTag marker, or ``default_side`` after ``marker_wait_frames``
+    frames. The latch is released after ``clear_frames`` consecutive frames
+    without fork evidence, ready for the next fork zone.
+    """
+
+    enabled: bool = True
+
+    # --- Detection ---
+    scan_band_ratio: float = 0.65         # top fraction of the frame searched for branches
+    scan_slices: int = 8                  # horizontal slices inside the scan band
+    min_evidence_slices: int = 2          # slices with two separated blobs needed for a fork
+    min_branch_area_ratio: float = 0.0015  # min blob area (fraction of one slice)
+    max_branch_area_ratio: float = 0.60    # max blob area (fraction of one slice)
+    min_separation_ratio: float = 0.10     # min horizontal gap between branches (fraction of width)
+    edge_margin_ratio: float = 0.01        # ignore blobs whose centroid is closer to a side edge
+    require_stem: bool = True              # require a valid line blob below the scan band
+    require_divergence: bool = True        # branches must spread towards the top of the image
+    min_divergence_ratio: float = 0.05     # upper-slice separation must exceed lower by this fraction
+    confirm_frames: int = 3                # consecutive evidence frames before latching
+    clear_frames: int = 10                 # consecutive empty frames before releasing the latch
+
+    # --- Branch selection ---
+    default_side: str = "left"             # "left" | "right" fallback when no marker is found
+    route: Tuple[str, ...] = ()            # planned sides, one per fork, e.g. ("left", "right")
+    marker_wait_frames: int = 10           # active frames to wait for a marker before default_side
+    branch_steer_gain: float = 2.0         # P gain from chosen branch centroid to steering [-1, 1]
+    marker_search_ratio: float = 0.85      # top fraction of the frame searched for markers
+
+    # --- Colour marker (HSV) ---
+    color_marker_enabled: bool = True
+    marker_hsv_lower: Tuple[int, int, int] = (35, 80, 60)      # default: green marker
+    marker_hsv_upper: Tuple[int, int, int] = (85, 255, 255)
+    marker_min_area_ratio: float = 0.0006  # min marker blob area (fraction of the search region)
+    marker_max_distance_ratio: float = 0.25  # max horizontal marker -> branch distance (fraction of width)
+
+    # --- ArUco / AprilTag marker ---
+    aruco_enabled: bool = True
+    aruco_dictionary: str = "DICT_4X4_50"
+    aruco_side_map: Dict[int, str] = field(default_factory=lambda: {0: "left", 1: "right"})
+
+    # --- Custom selector hook: selector(frame, fork_result) -> "left" | "right" | None ---
+    selector: Optional[Callable[[Any, Any], Optional[str]]] = None
+
+    def marker_hsv_ranges(self) -> Tuple[Tuple[Tuple[int, int, int], Tuple[int, int, int]], ...]:
+        """Return the HSV range(s) for the marker colour.
+
+        One range for normal colours; two ranges when the hue wraps around
+        OpenCV's 0-179 limit (e.g. red: ``(165, ..)-(179, ..)`` + ``(0, ..)-(10, ..)``).
+        """
+        lo = tuple(int(v) for v in self.marker_hsv_lower)
+        hi = tuple(int(v) for v in self.marker_hsv_upper)
+        if lo[0] <= hi[0]:
+            return ((lo, hi),)
+        return (((lo[0], lo[1], lo[2]), (179, hi[1], hi[2])),
+                ((0, lo[1], lo[2]), (hi[0], hi[1], hi[2])))
+
+
 @dataclass
 class ControlConfig:
     """Conversion of continuous steering into discrete motor commands."""
@@ -113,3 +200,4 @@ class AppConfig:
     gpio: GPIOConfig = field(default_factory=GPIOConfig)
     line_follower: LineFollowerConfig = field(default_factory=LineFollowerConfig)
     control: ControlConfig = field(default_factory=ControlConfig)
+    fork: ForkConfig = field(default_factory=ForkConfig)

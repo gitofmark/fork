@@ -51,7 +51,13 @@ subedar-vision --demo --no-display --duration 5
 # 3. Run with a webcam (Windows / Linux)
 subedar-vision --gpio-backend mock --no-display
 
-# 4. On the Raspberry Pi (real camera + real motors)
+# 4. Fork-zone demo: synthetic Y-fork with a green marker on the left branch
+subedar-vision --demo --demo-scene fork --no-display --duration 5
+
+# 5. Fork zone with a planned route (first fork left, second fork right)
+subedar-vision --fork-route left,right --fork-default-side left
+
+# 6. On the Raspberry Pi (real camera + real motors)
 subedar-vision --servo-angle 165
 ```
 
@@ -66,6 +72,59 @@ cfg.gpio.backend = "auto"        # auto | mock | lgpio
 cfg.camera.backend = "auto"      # auto | opencv | gstreamer | picamera2 | synthetic
 cfg.line_follower.track_mode = "dark_line"
 
+# Fork zones (enabled by default): planned route, or markers, or a default side
+cfg.fork.route = ("left", "right")   # branch per fork zone, in order (optional)
+cfg.fork.default_side = "left"       # used when no marker is found
+cfg.fork.aruco_side_map = {0: "left", 1: "right"}  # ArUco/AprilTag id -> branch
+
+RobotApp(cfg).run()
+```
+
+### Import it in your own script
+
+Everything you need is importable straight from `subedar_vision`:
+
+```python
+from subedar_vision import (
+    AppConfig, RobotApp,
+    CameraConfig, GPIOConfig, LineFollowerConfig, ControlConfig, ForkConfig,
+    MonocularCamera, create_frame_source,
+    GPIOInterface, MockGPIO, create_gpio,
+    RobustLineFollower, ForkDetector,
+    MotorCommandMapper, PIDController,
+)
+
+# Your own loop, using the pieces you want:
+cam = MonocularCamera(CameraConfig(source=0))
+gpio = GPIOInterface(GPIOConfig(backend="mock"))   # real pins on a Pi via lgpio
+follower = RobustLineFollower(LineFollowerConfig())
+fork = ForkDetector(ForkConfig(marker_wait_frames=10), LineFollowerConfig())
+mapper = MotorCommandMapper(ControlConfig())
+
+cam.start(); gpio.setup()
+try:
+    while True:
+        ok, frame = cam.read()
+        if not ok:
+            continue
+        steering, err_px, vis, mask = follower.process_frame(frame, dt=0.03)
+        fr = fork.process(mask, frame=frame, debug_vis=vis)   # fork zones
+        if fr.steering_override is not None:
+            steering = fr.steering_override
+        gpio.send_command(mapper.decide(steering, follower.state.in_recovery, 0.0).command)
+finally:
+    gpio.cleanup(); cam.stop()
+```
+
+Or let `RobotApp` run the loop for you:
+
+```python
+from subedar_vision import AppConfig, RobotApp
+
+cfg = AppConfig()
+cfg.camera.source = 0
+cfg.gpio.backend = "mock"
+cfg.fork.route = ("left", "right")
 RobotApp(cfg).run()
 ```
 
@@ -108,18 +167,19 @@ src/subedar_vision/
     ├── tracking.py      # Step 3-4: 6-slice ROI centroids + temporal/spatial filters
     ├── steering.py      # Step 5: dual-error PID + sharp-turn recovery
     ├── hud.py           # debug overlay
-    ├── synthetic.py     # synthetic moving-line frame generator
+    ├── synthetic.py     # synthetic line + fork scene generators
+    ├── fork.py          # fork detection + branch selection (ForkDetector)
     └── line_follower.py # RobustLineFollower facade (v1-compatible API)
 ```
 
 ### Data flow
 
 ```text
-FrameSource (camera) ──> RobustLineFollower ──> MotorCommandMapper ──> GPIOInterface
-                         │                          │
-                         ├─ LinePreprocessor        └─ steering + recovery
-                         ├─ SliceTracker               -> F / R / L / S
-                         └─ SteeringController
+FrameSource (camera) ──> RobustLineFollower ──> ForkDetector ──> MotorCommandMapper ──> GPIOInterface
+                         │                        │              │
+                         ├─ LinePreprocessor       ├─ fork confirm └─ steering / fork override
+                         ├─ SliceTracker           └─ branch choice    -> F / R / L / S
+                         └─ SteeringController         (marker/route)
 ```
 
 ---
@@ -144,6 +204,11 @@ FrameSource (camera) ──> RobustLineFollower ──> MotorCommandMapper ─�
 `LineFollowerConfig` keeps the v1 tuning defaults: `track_mode="dark_line"`,
 `thresh_method="normalized_otsu"`, `num_slices=6`, `kp=0.85`, `ki=0.05`,
 `kd=0.12`, `weight_lateral=0.60`, `weight_heading=0.40`, etc.
+
+`ForkConfig` (defaults): `enabled=True`, `route=()`, `default_side="left"`,
+`aruco_dictionary="DICT_4X4_50"`, `aruco_side_map={0: "left", 1: "right"}`,
+green HSV marker range, `confirm_frames=3`, `clear_frames=10`,
+`marker_wait_frames=10` — see the fork section below for the rest.
 
 `ControlConfig`: `steer_threshold=0.30` (enter L/R),
 `steer_release_threshold=0.18` (return to F, hysteresis), `lost_timeout_s=2.0`
@@ -191,6 +256,75 @@ FrameSource (camera) ──> RobustLineFollower ──> MotorCommandMapper ─�
   `extract_slice_centroids(mask, debug_roi=None)`,
   `compute_control(centroids, roi_w, dt)`, `reset()`
 * `generate_synthetic_frame(t, width, height)` for tests/demo.
+
+### `subedar_vision.vision.fork` — fork detection & branch selection
+
+For Robofest **Fork Zones** (Task 2 "AI-based path selection"): the black path
+splits into two branches and only one is correct. `ForkDetector` works on the
+binary line mask produced by the follower, so it needs no extra camera stream.
+
+```python
+from subedar_vision import ForkDetector, ForkConfig, LineFollowerConfig
+from subedar_vision import RobustLineFollower
+from subedar_vision.vision.synthetic import generate_fork_frame
+
+follower = RobustLineFollower(LineFollowerConfig())
+fork = ForkDetector(ForkConfig(route=("left", "right")), LineFollowerConfig())
+
+frame = generate_fork_frame(0.0, 640, 480, marker="left")   # or camera.read()
+steering, err_px, vis, mask = follower.process_frame(frame, dt=0.033)
+result = fork.process(mask, frame=frame, debug_vis=vis)
+if result.steering_override is not None:     # negative = left, positive = right
+    steering = result.steering_override
+# result.detected / result.decision / result.decision_source / result.fork_count
+```
+
+Or one call per frame (it runs the preprocessor itself):
+
+```python
+result, vis = fork.process_frame(frame, draw_debug=True)
+```
+
+**How it stays robust** (all thresholds live in `ForkConfig`):
+
+| Stage | Rule | Config |
+|---|---|---|
+| Scan | top 65 % of the mask is cut into 8 horizontal slices | `scan_band_ratio`, `scan_slices` |
+| Evidence | a slice must hold **two** valid blobs separated by ≥ 10 % of the width; blobs hugging the side edges are ignored; ≥ 2 evidence slices | `min_evidence_slices`, `min_separation_ratio`, `min_branch_area_ratio/max_branch_area_ratio`, `edge_margin_ratio` |
+| Stem | the region **below** the scan band must contain exactly one line blob (rejects two parallel lanes) | `require_stem` |
+| Divergence | branch separation must **grow** towards the top of the image (rejects converging lane/arena borders) | `require_divergence`, `min_divergence_ratio` |
+| Debounce | the fork is latched only after 3 consecutive evidence frames; the latch is released after 10 frames without evidence | `confirm_frames`, `clear_frames` |
+
+**Branch selection** — once latched, the branch is locked (no chatter) in this
+priority order:
+
+1. `route` — planned side per fork, e.g. `("left", "right")` (`--fork-route left,right`)
+2. `selector(frame, result) -> "left" | "right" | None` — your own callback
+3. **ArUco / AprilTag** marker — `aruco_dictionary` (default `DICT_4X4_50`) and
+   `aruco_side_map` (default `{0: "left", 1: "right"}`). Tags are removed from
+   the mask before the geometry pass, so a printed tag cannot fake a branch.
+4. **Colour marker** beside the correct branch — HSV range from
+   `--fork-marker-color green|red|blue|yellow|orange|purple` or
+   `marker_hsv_lower/upper`. The largest blob is matched to the nearest branch
+   (2D distance); a stray blob far from both is ignored.
+5. `default_side` — after waiting `marker_wait_frames` frames (default 10) for a
+   marker.
+
+While the fork is active, `result.steering_override` points at the chosen
+branch (`branch_steer_gain` × normalised horizontal error, clamped to
+`[-1, 1]`); `RobotApp` uses it in place of the follower steering, so the motor
+mapper turns towards the branch. `fork_count` increments per fork zone, giving
+`route` its per-fork progress. `reset()` clears the detector (and route progress).
+
+`ForkResult` fields: `detected`, `state` (`"idle" | "confirming" | "active"`),
+`branches` (`[ForkBranch(side, centroid, area, slices)]`), `decision`,
+`decision_source` (`"route" | "selector" | "aruco" | "marker" | "default"`),
+`steering_override`, `fork_count`, `evidence`, `evidence_slices`,
+`frame_width/frame_height`, `y_offset`.
+
+CLI: `--no-fork` disables it; `--fork-route`, `--fork-default-side`,
+`--fork-marker-color`, `--fork-aruco-dict`, `--fork-aruco-map 0:left,1:right`,
+and for demos `--demo-scene fork --demo-marker left|right|none`.
 
 ### `subedar_vision.control`
 
