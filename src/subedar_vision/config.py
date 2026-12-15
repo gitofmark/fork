@@ -8,7 +8,7 @@ GPIO, vision, control, app) can be configured independently or together via
 
     cfg = AppConfig()
     cfg.camera.source = 1
-    cfg.gpio.backend = "mock"          # "auto" | "mock" | "lgpio" | "rpi"
+    cfg.gpio.backend = "mock"          # "auto" | "mock" | "lgpio"
     cfg.line_follower.track_mode = "dark_line"
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ class CameraConfig:
 class GPIOConfig:
     """Motor command pins + camera-tilt servo (BCM numbering)."""
 
-    backend: str = "auto"              # "auto" | "mock" | "lgpio" | "rpi"
+    backend: str = "auto"              # "auto" | "mock" | "lgpio"
     pin_forward: int = 17              # Physical 11
     pin_right: int = 22                # Physical 15
     pin_left: int = 23                 # Physical 16

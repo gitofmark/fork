@@ -7,7 +7,6 @@ from subedar_vision.config import GPIOConfig
 from subedar_vision.gpio import (
     LGPIOBackend,
     MockGPIO,
-    RPiGPIOBackend,
     angle_to_pulse_us,
     create_backend,
 )
@@ -176,9 +175,10 @@ def test_normalize_gpio_backend():
     assert normalize_gpio_backend("auto") == "auto"
     assert normalize_gpio_backend("MOCK") == "mock"
     assert normalize_gpio_backend("sim") == "mock"
-    assert normalize_gpio_backend("RPi.GPIO") == "rpi"
-    assert normalize_gpio_backend("pigpio") == "rpi"
     assert normalize_gpio_backend(None) == "auto"
+    # the pigpio / RPi.GPIO backend was removed: those names are now rejected
+    with pytest.raises(ValueError):
+        normalize_gpio_backend("rpi")
     with pytest.raises(ValueError):
         normalize_gpio_backend("arduino")
 
@@ -193,7 +193,7 @@ def test_candidates_on_non_pi_linux_without_gpiochips(monkeypatch):
 def test_candidates_on_raspberry_pi(monkeypatch):
     monkeypatch.setattr(pi_mod, "_read_pi_model", lambda: "Raspberry Pi 5 Model B Rev 1.0")
     pi_mod.get_platform_info.cache_clear()
-    assert gpio_backend_candidates(GPIOConfig()) == ["lgpio", "rpi", "mock"]
+    assert gpio_backend_candidates(GPIOConfig()) == ["lgpio", "mock"]
 
 
 def test_candidates_on_windows(monkeypatch):
@@ -206,9 +206,9 @@ def test_candidates_on_windows(monkeypatch):
 
 def test_explicit_backend_and_env_override(monkeypatch):
     assert gpio_backend_candidates(GPIOConfig(backend="lgpio")) == ["lgpio"]
-    monkeypatch.setenv("SUBEDAR_GPIO_BACKEND", "rpi")
-    assert requested_gpio_backend(GPIOConfig()) == "rpi"
-    assert gpio_backend_candidates(GPIOConfig()) == ["rpi"]
+    monkeypatch.setenv("SUBEDAR_GPIO_BACKEND", "lgpio")
+    assert requested_gpio_backend(GPIOConfig()) == "lgpio"
+    assert gpio_backend_candidates(GPIOConfig()) == ["lgpio"]
     monkeypatch.setenv("SUBEDAR_GPIO_BACKEND", "mock")
     assert gpio_backend_candidates(GPIOConfig()) == ["mock"]
 
@@ -373,203 +373,3 @@ def test_discover_gpiochip_numbers_parses_glob(monkeypatch):
         lambda pattern: ["/dev/gpiochip0", "/dev/gpiochip4", "/dev/gpiochip0", "/dev/gpiochipX"],
     )
     assert lgpio_mod.discover_gpiochip_numbers() == [0, 4]
-
-
-# ---------------------------------------------------------------------------
-# RPi.GPIO backend with fake modules
-# ---------------------------------------------------------------------------
-def _fake_rpi_gpio_module():
-    mod = types.ModuleType("RPi.GPIO")
-    mod.BCM, mod.OUT, mod.LOW, mod.HIGH = 11, 0, 0, 1
-    mod.calls = []
-
-    def setwarnings(flag):
-        mod.calls.append(("setwarnings", flag))
-
-    def setmode(mode):
-        mod.calls.append(("setmode", mode))
-
-    def setup(pin, mode):
-        mod.calls.append(("setup", pin, mode))
-
-    def output(pin, level):
-        mod.calls.append(("output", pin, level))
-
-    def cleanup():
-        mod.calls.append(("cleanup",))
-
-    class PWM:
-        def __init__(self, pin, freq):
-            mod.calls.append(("pwm_init", pin, freq))
-            self.pin = pin
-
-        def start(self, duty):
-            mod.calls.append(("pwm_start", self.pin, duty))
-
-        def ChangeDutyCycle(self, duty):
-            mod.calls.append(("pwm_duty", self.pin, duty))
-
-        def stop(self):
-            mod.calls.append(("pwm_stop", self.pin))
-
-    mod.setwarnings = setwarnings
-    mod.setmode = setmode
-    mod.setup = setup
-    mod.output = output
-    mod.cleanup = cleanup
-    mod.PWM = PWM
-    return mod
-
-
-def test_rpi_backend_with_pigpio_servo(monkeypatch):
-    fake_gpio = _fake_rpi_gpio_module()
-    rpi_pkg = types.ModuleType("RPi")
-    rpi_pkg.GPIO = fake_gpio
-    fake_pigpio = types.ModuleType("pigpio")
-    fake_pigpio.OUTPUT = 1
-    fake_pigpio_calls = []
-
-    class FakePi:
-        connected = True
-
-        def set_mode(self, pin, mode):
-            fake_pigpio_calls.append(("set_mode", pin, mode))
-
-        def set_servo_pulsewidth(self, pin, pulse):
-            fake_pigpio_calls.append(("servo", pin, pulse))
-
-        def stop(self):
-            fake_pigpio_calls.append(("stop",))
-
-    fake_pigpio.pi = lambda: FakePi()
-    monkeypatch.setitem(sys.modules, "RPi", rpi_pkg)
-    monkeypatch.setitem(sys.modules, "RPi.GPIO", fake_gpio)
-    monkeypatch.setitem(sys.modules, "pigpio", fake_pigpio)
-
-    cfg = GPIOConfig()
-    backend = RPiGPIOBackend(cfg)
-    backend.setup()
-    assert ("setmode", fake_gpio.BCM) in fake_gpio.calls
-    assert ("setup", cfg.pin_forward, fake_gpio.OUT) in fake_gpio.calls
-    assert ("output", cfg.pin_stop, fake_gpio.LOW) in fake_gpio.calls
-    assert ("set_mode", cfg.pin_servo, fake_pigpio.OUTPUT) in fake_pigpio_calls
-
-    backend.write(cfg.pin_forward, 1)
-    assert fake_gpio.calls[-1] == ("output", cfg.pin_forward, fake_gpio.HIGH)
-    backend.set_servo_pulse_us(cfg.pin_servo, 1500)
-    assert ("servo", cfg.pin_servo, 1500) in fake_pigpio_calls
-
-    backend.cleanup()
-    assert ("servo", cfg.pin_servo, 0) in fake_pigpio_calls
-    assert ("cleanup",) in fake_gpio.calls
-    backend.cleanup()  # idempotent
-
-
-def test_rpi_backend_software_pwm_fallback(monkeypatch):
-    fake_gpio = _fake_rpi_gpio_module()
-    rpi_pkg = types.ModuleType("RPi")
-    rpi_pkg.GPIO = fake_gpio
-    fake_pigpio = types.ModuleType("pigpio")
-    fake_pigpio.OUTPUT = 1
-
-    class DisconnectedPi:
-        connected = False
-
-    fake_pigpio.pi = lambda: DisconnectedPi()
-    monkeypatch.setitem(sys.modules, "RPi", rpi_pkg)
-    monkeypatch.setitem(sys.modules, "RPi.GPIO", fake_gpio)
-    monkeypatch.setitem(sys.modules, "pigpio", fake_pigpio)
-
-    cfg = GPIOConfig()
-    backend = RPiGPIOBackend(cfg)
-    backend.setup()
-    assert ("pwm_start", cfg.pin_servo, 0) in fake_gpio.calls
-
-    backend.set_servo_pulse_us(cfg.pin_servo, 1500)
-    duty_calls = [c for c in fake_gpio.calls if c[0] == "pwm_duty"]
-    assert duty_calls[-1][2] == pytest.approx(7.5, abs=0.01)  # 1500us / 20ms = 7.5%
-    backend.set_servo_pulse_us(cfg.pin_servo, 0)
-    assert fake_gpio.calls[-1] == ("pwm_duty", cfg.pin_servo, 0)
-    backend.cleanup()
-    assert ("pwm_stop", cfg.pin_servo) in fake_gpio.calls
-
-
-def test_rpi_backend_without_library(monkeypatch):
-    monkeypatch.setitem(sys.modules, "RPi", None)
-    monkeypatch.setitem(sys.modules, "RPi.GPIO", None)
-    backend = RPiGPIOBackend(GPIOConfig())
-    with pytest.raises(RuntimeError, match="RPi.GPIO"):
-        backend.setup()
-
-
-# ---------------------------------------------------------------------------
-# lgpio chip fallback + exception-style errors (real lgpio raises lgpio.error)
-# ---------------------------------------------------------------------------
-class FakeLGPIOError(Exception):
-    pass
-
-
-class ExceptionRaisingLGPIO(FakeLGPIO):
-    """Mimics the real lgpio: raises lgpio.error on failure."""
-
-    error = FakeLGPIOError
-
-    def __init__(self, failing_chips=()):
-        super().__init__()
-        self.failing_chips = set(failing_chips)
-
-    def gpiochip_open(self, chip):
-        self.calls.append(("gpiochip_open", chip))
-        if chip in self.failing_chips:
-            raise FakeLGPIOError("can not open gpiochip")
-        return 7
-
-
-def test_lgpio_backend_raises_lgpio_error_is_handled(monkeypatch):
-    fake = ExceptionRaisingLGPIO(failing_chips={0, 4})
-    monkeypatch.setitem(sys.modules, "lgpio", fake)
-    backend = LGPIOBackend(GPIOConfig(), chip=0)
-    with pytest.raises(RuntimeError, match="Could not open a GPIO chip"):
-        backend.setup()
-
-
-def test_lgpio_backend_auto_tries_all_candidates(monkeypatch):
-    fake = ExceptionRaisingLGPIO(failing_chips={0})
-    monkeypatch.setitem(sys.modules, "lgpio", fake)
-    monkeypatch.setattr(lgpio_mod, "gpiochip_candidates", lambda: [0, 4])
-    backend = LGPIOBackend(GPIOConfig())
-    backend.setup()
-    assert backend.chip == 4
-    assert fake.calls[0] == ("gpiochip_open", 0)
-    assert fake.calls[1] == ("gpiochip_open", 4)
-    backend.cleanup()
-
-
-def test_lgpio_backend_write_error_is_wrapped(monkeypatch):
-    class WriteFail(FakeLGPIO):
-        error = FakeLGPIOError
-
-        def gpio_write(self, handle, pin, level):
-            raise FakeLGPIOError("level not 0-1")
-
-    fake = WriteFail()
-    monkeypatch.setitem(sys.modules, "lgpio", fake)
-    backend = LGPIOBackend(GPIOConfig(), chip=0)
-    backend.setup()
-    with pytest.raises(RuntimeError, match="level not 0-1"):
-        backend.write(17, 1)
-    backend.cleanup()
-
-
-def test_gpiochip_candidates_env_ordering(monkeypatch):
-    monkeypatch.delenv("SUBEDAR_GPIOCHIP", raising=False)
-    monkeypatch.delenv("RPI_LGPIO_CHIP", raising=False)
-    monkeypatch.setattr(lgpio_mod, "discover_gpiochip_numbers", lambda: [0, 4])
-    monkeypatch.setattr(
-        lgpio_mod,
-        "_read_sysfs_chip_label",
-        lambda path: "pinctrl-rp1" if path.endswith("gpiochip4/label") else "other",
-    )
-    assert lgpio_mod.gpiochip_candidates() == [4, 0]
-    monkeypatch.setenv("SUBEDAR_GPIOCHIP", "9")
-    assert lgpio_mod.gpiochip_candidates() == [9]

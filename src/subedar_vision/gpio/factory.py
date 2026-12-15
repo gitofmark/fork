@@ -3,12 +3,12 @@
 Selection rules (:func:`requested_gpio_backend`):
 
 * explicit ``config.backend`` (or ``SUBEDAR_GPIO_BACKEND`` env var) wins:
-  ``"mock"``, ``"lgpio"`` or ``"rpi"``
+  ``"mock"`` or ``"lgpio"``
 * ``"auto"``:
-  - Windows / macOS                  -> ``mock``
-  - Raspberry Pi                     -> ``lgpio``, ``rpi``, then ``mock``
+  - Windows / macOS                     -> ``mock``
+  - Raspberry Pi                        -> ``lgpio``, then ``mock``
   - other Linux with ``/dev/gpiochip*`` -> ``lgpio``, then ``mock``
-  - other Linux (no GPIO, e.g. x86)  -> ``mock`` (simulation only)
+  - other Linux (no GPIO, e.g. x86)     -> ``mock`` (simulation only)
 
 :func:`create_backend` probes the candidates and returns the first backend
 that can actually be opened, so the same code runs on a Pi and on a laptop.
@@ -24,7 +24,6 @@ from ..platform_info import get_platform_info
 from .base import GPIOBackend
 from .lgpio_backend import LGPIOBackend, discover_gpiochip_numbers
 from .mock import MockGPIO
-from .rpi_gpio import RPiGPIOBackend
 
 _BACKEND_ALIASES = {
     "auto": "auto",
@@ -34,10 +33,6 @@ _BACKEND_ALIASES = {
     "dummy": "mock",
     "none": "mock",
     "lgpio": "lgpio",
-    "rpi": "rpi",
-    "rpi.gpio": "rpi",
-    "rpigpio": "rpi",
-    "pigpio": "rpi",
 }
 
 
@@ -52,7 +47,7 @@ def normalize_gpio_backend(name: Optional[str]) -> str:
 
 
 def requested_gpio_backend(config: Optional[GPIOConfig] = None) -> str:
-    """Resolve config + env var into a backend name ('mock' | 'lgpio' | 'rpi' | 'auto')."""
+    """Resolve config + env var into a backend name ('mock' | 'lgpio' | 'auto')."""
     cfg = config or GPIOConfig()
     name = normalize_gpio_backend(cfg.backend)
     if name == "auto":
@@ -76,7 +71,7 @@ def gpio_backend_candidates(config: Optional[GPIOConfig] = None) -> List[str]:
 
     candidates: List[str] = []
     if info.is_raspberry_pi:
-        candidates.extend(["lgpio", "rpi"])
+        candidates.append("lgpio")
     elif discover_gpiochip_numbers():
         # Non-Pi Linux SBC / desktop with a gpiochip exposed
         candidates.append("lgpio")
@@ -88,9 +83,9 @@ def gpio_backend_candidates(config: Optional[GPIOConfig] = None) -> List[str]:
 def make_backend(name: str, config: Optional[GPIOConfig] = None) -> GPIOBackend:
     """Instantiate one backend by canonical name (does not call setup())."""
     key = normalize_gpio_backend(name)
-    factory = {"mock": MockGPIO, "lgpio": LGPIOBackend, "rpi": RPiGPIOBackend}.get(key)
+    factory = {"mock": MockGPIO, "lgpio": LGPIOBackend}.get(key)
     if factory is None:
-        raise ValueError(f"Cannot instantiate backend {name!r}; choose mock, lgpio or rpi.")
+        raise ValueError(f"Cannot instantiate backend {name!r}; choose mock or lgpio.")
     return factory(config or GPIOConfig())
 
 

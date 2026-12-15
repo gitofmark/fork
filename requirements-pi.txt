@@ -3,8 +3,6 @@
 #   python3-picamera2     libcamera camera stack (Pi 4 & Pi 5)
 #   python3-lgpio         GPIO via /dev/gpiochip (recommended, Pi 5 compatible)
 #   gstreamer1.0-libcamera GStreamer libcamerasrc plugin (optional backend)
-#   python3-rpi.gpio      legacy RPi.GPIO (optional, Pi 4 and older)
-#   pigpio + pigpiod      hardware PWM servo daemon (optional, Pi 4 and older)
 #
 # After:  pip install . --no-deps
 numpy>=1.21

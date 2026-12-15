@@ -20,7 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
                         choices=["auto", "opencv", "gstreamer", "picamera2", "synthetic"],
                         help="Camera backend (default: auto)")
     parser.add_argument("--gpio-backend", default=None,
-                        choices=["auto", "mock", "lgpio", "rpi"],
+                        choices=["auto", "mock", "lgpio"],
                         help="GPIO backend (default: auto)")
     parser.add_argument("--width", type=int, default=None, help="Frame width")
     parser.add_argument("--height", type=int, default=None, help="Frame height")
@@ -97,8 +97,6 @@ def _print_info() -> int:
     for module_name, label in (
         ("picamera2", "picamera2"),
         ("lgpio", "lgpio"),
-        ("RPi", "RPi.GPIO"),
-        ("pigpio", "pigpio"),
     ):
         try:
             found = importlib.util.find_spec(module_name) is not None

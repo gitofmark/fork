@@ -6,7 +6,7 @@ Runs from the **same code base** on:
 
 | Platform | Camera | GPIO |
 |---|---|---|
-| **Raspberry Pi** (Pi 3/4/5, Pi Zero 2 W) | Picamera2 → GStreamer → OpenCV | `lgpio` (Pi 5 ready) → `RPi.GPIO`+`pigpio` → mock |
+| **Raspberry Pi** (Pi 3/4/5, Pi Zero 2 W) | Picamera2 → GStreamer → OpenCV | `lgpio` (Pi 4 & Pi 5) → mock |
 | **Windows** | OpenCV webcam / video file | mock (simulation, logged) |
 | **Linux desktop / SSH / CI** | OpenCV webcam / video file | mock — **no GPIO hardware needed** |
 
@@ -62,7 +62,7 @@ from subedar_vision import AppConfig
 from subedar_vision.app import RobotApp
 
 cfg = AppConfig()
-cfg.gpio.backend = "auto"        # auto | mock | lgpio | rpi
+cfg.gpio.backend = "auto"        # auto | mock | lgpio
 cfg.camera.backend = "auto"      # auto | opencv | gstreamer | picamera2 | synthetic
 cfg.line_follower.track_mode = "dark_line"
 
@@ -73,7 +73,7 @@ RobotApp(cfg).run()
 
 | Variable | Effect |
 |---|---|
-| `SUBEDAR_GPIO_BACKEND` | Force `mock`, `lgpio` or `rpi` |
+| `SUBEDAR_GPIO_BACKEND` | Force `mock` or `lgpio` |
 | `SUBEDAR_CAMERA_BACKEND` | Force `opencv`, `gstreamer`, `picamera2` or `synthetic` |
 | `SUBEDAR_GPIOCHIP` / `RPI_LGPIO_CHIP` | Pick the `/dev/gpiochipN` device (default: auto-detect by sysfs label) |
 | `SUBEDAR_DEBUG` | `0` disables the debug log file |
@@ -100,7 +100,6 @@ src/subedar_vision/
 │   ├── base.py          # GPIOBackend interface + GPIOInterface (motor interlock, servo)
 │   ├── mock.py          # MockGPIO: simulation for Windows/Linux/macOS
 │   ├── lgpio_backend.py # lgpio: /dev/gpiochip (Pi 4 & Pi 5, any Linux SBC)
-│   ├── rpi_gpio.py      # RPi.GPIO + pigpio (or software PWM fallback)
 │   └── factory.py       # backend probing + automatic fallback
 └── vision/
     ├── pid.py           # PID controller
@@ -167,17 +166,19 @@ FrameSource (camera) ──> RobustLineFollower ──> MotorCommandMapper ─�
   * `send_command('F' | 'R' | 'L' | 'S')` — case-insensitive; pulls **all**
     motor pins LOW before raising the requested pin (two pins are never HIGH
     together); repeated identical commands are a no-op
-  * `set_servo_angle(deg)` — clamped 0–180, pulse 500–2500 µs (`angle/180*2000+500`)
-  * `stop_servo()`, `last_command`, `last_angle`, `last_pulse_us`, `pin_levels()`
+  * `set_servo_angle(deg)` — drives pin 18, clamped 0–180, pulse 500–2500 µs
+    (`angle/180*2000+500`)
+  * `stop_servo()`, `last_command`, `last_angle`, `pin_levels()`
+* Pin functions: **pin 18 = servo** (pulse), **pins 17/22/23/27 = plain
+  HIGH/LOW** (F/R/L/S).
 * Backends: `MockGPIO` (records pin state; used on Windows and any Linux
-  without GPIO hardware), `LGPIOBackend` (Pi 4/Pi 5 + generic `/dev/gpiochip`;
-  auto-detects `gpiochip0`/`gpiochip4` via sysfs labels `pinctrl-rp1`,
-  `pinctrl-bcm2711`, `pinctrl-bcm2835`), `RPiGPIOBackend` (`RPi.GPIO` motors +
-  `pigpio` hardware PWM servo, falls back to `RPi.GPIO.PWM` at 50 Hz).
+  without GPIO hardware) and `LGPIOBackend` (Pi 4/Pi 5 + generic
+  `/dev/gpiochip`; auto-detects `gpiochip0`/`gpiochip4` via sysfs labels
+  `pinctrl-rp1`, `pinctrl-bcm2711`, `pinctrl-bcm2835`).
 * `create_backend(config)` probes backends in order and falls back to mock.
 
 > **Linux without GPIO**: on a desktop/SSH Linux box `gpio_backend_candidates`
-> returns `["mock"]`; on a Pi it returns `["lgpio", "rpi", "mock"]`, so if
+> returns `["mock"]`; on a Pi it returns `["lgpio", "mock"]`, so if
 > the hardware libraries are missing or permissions are wrong the robot keeps
 > running in simulation instead of crashing.
 
@@ -222,9 +223,9 @@ from gpio_interface import GPIOInterface
 
 ## Raspberry Pi notes
 
-* **Pi 5 GPIO** uses the RP1 controller: `RPi.GPIO` and `pigpio` do not work
-  there, which is why `lgpio` is the preferred backend. Install:
-  `sudo apt install python3-lgpio`.
+* **Pi 5 GPIO** uses the RP1 controller: `RPi.GPIO` and `pigpio` are not used
+  at all — the package drives GPIO through `lgpio`, which works on Pi 4 and
+  Pi 5 alike. Install: `sudo apt install python3-lgpio`.
 * `lgpio` needs access to `/dev/gpiochip*`: add your user to the `gpio` group
   (`sudo usermod -aG gpio $USER`, then log out/in) or run with `sudo`.
 * **Camera**: `sudo apt install python3-picamera2 gstreamer1.0-libcamera`.
@@ -239,5 +240,5 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-The test-suite mocks OpenCV camera objects, `lgpio`, `RPi.GPIO`, `pigpio` and
-`picamera2`, so it runs on any OS without hardware.
+The test-suite mocks OpenCV camera objects, `lgpio` and `picamera2`, so it
+runs on any OS without hardware.

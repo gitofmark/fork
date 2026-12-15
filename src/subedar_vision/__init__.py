@@ -36,7 +36,6 @@ _LAZY = {
     "GPIOInterface": ".gpio.base",
     "MockGPIO": ".gpio.mock",
     "LGPIOBackend": ".gpio.lgpio_backend",
-    "RPiGPIOBackend": ".gpio.rpi_gpio",
     "create_gpio": ".gpio",
     "MotorCommandMapper": ".control",
     "RobustLineFollower": ".vision.line_follower",

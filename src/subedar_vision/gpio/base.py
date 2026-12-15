@@ -2,10 +2,9 @@
 
 Two layers:
 
-* :class:`GPIOBackend` - low-level byte-level interface implemented by
-  :class:`~subedar_vision.gpio.mock.MockGPIO`,
-  :class:`~subedar_vision.gpio.lgpio_backend.LGPIOBackend` and
-  :class:`~subedar_vision.gpio.rpi_gpio.RPiGPIOBackend`.
+* :class:`GPIOBackend` - low-level interface implemented by
+  :class:`~subedar_vision.gpio.mock.MockGPIO` (simulation) and
+  :class:`~subedar_vision.gpio.lgpio_backend.LGPIOBackend` (real hardware).
 * :class:`GPIOInterface` - high-level, hardware-agnostic API used by the robot:
   motor commands ('F', 'R', 'L', 'S'), the camera-tilt servo and a
   safety-first cleanup.
@@ -202,10 +201,6 @@ class GPIOInterface:
     @property
     def last_angle(self) -> Optional[float]:
         return self._last_angle
-
-    @property
-    def last_pulse_us(self) -> Optional[int]:
-        return self._last_pulse_us
 
     @property
     def last_command(self) -> Optional[str]:

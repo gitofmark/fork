@@ -3,7 +3,7 @@
 Used by the GPIO and camera factories to pick the right backend:
 
 * Windows / macOS / generic Linux  -> mock GPIO, OpenCV camera
-* Raspberry Pi                     -> lgpio (or RPi.GPIO + pigpio) and
+* Raspberry Pi                     -> lgpio and
                                       picamera2 / GStreamer / OpenCV camera
 """
 from __future__ import annotations

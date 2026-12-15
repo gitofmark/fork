@@ -20,7 +20,6 @@ from .factory import (
 )
 from .lgpio_backend import LGPIOBackend, discover_gpiochip_numbers, resolve_gpiochip_number
 from .mock import MockGPIO
-from .rpi_gpio import RPiGPIOBackend
 
 
 def create_gpio(config: Optional[GPIOConfig] = None) -> GPIOInterface:
@@ -35,7 +34,6 @@ __all__ = [
     "GPIOInterface",
     "MockGPIO",
     "LGPIOBackend",
-    "RPiGPIOBackend",
     "angle_to_pulse_us",
     "create_backend",
     "create_gpio",
