@@ -8,20 +8,24 @@ from .config import (
     AppConfig,
     CameraConfig,
     ControlConfig,
+    ForkConfig,
     GPIOConfig,
     LineFollowerConfig,
+    MARKER_COLOR_PRESETS,
 )
 from .debug_logger import get_logger, logger, setup_logger
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = [
     "__version__",
     "AppConfig",
     "CameraConfig",
     "ControlConfig",
+    "ForkConfig",
     "GPIOConfig",
     "LineFollowerConfig",
+    "MARKER_COLOR_PRESETS",
     "logger",
     "get_logger",
     "setup_logger",
@@ -41,6 +45,11 @@ _LAZY = {
     "RobustLineFollower": ".vision.line_follower",
     "PIDController": ".vision.pid",
     "generate_synthetic_frame": ".vision.synthetic",
+    "ForkDetector": ".vision.fork",
+    "ForkResult": ".vision.fork",
+    "ForkBranch": ".vision.fork",
+    "normalize_side": ".vision.fork",
+    "generate_fork_frame": ".vision.synthetic",
 }
 
 

@@ -262,7 +262,7 @@ class Picamera2Grabber(FrameGrabber):
 
 
 class SyntheticGrabber(FrameGrabber):
-    """Generates a moving synthetic line so the whole pipeline runs without a camera."""
+    """Generates a moving synthetic scene so the whole pipeline runs without a camera."""
 
     name = "synthetic"
 
@@ -279,11 +279,19 @@ class SyntheticGrabber(FrameGrabber):
     def read(self) -> Tuple[bool, Optional[np.ndarray]]:
         if not self._running:
             return False, None
-        from ..vision.synthetic import generate_synthetic_frame
+        from ..vision.synthetic import generate_fork_frame, generate_synthetic_frame
 
-        frame = generate_synthetic_frame(
-            self._time, int(self.config.width), int(self.config.height)
-        )
+        if str(getattr(self.config, "synthetic_scene", "line")).lower() == "fork":
+            marker = getattr(self.config, "synthetic_fork_marker", "left")
+            if marker is not None:
+                marker = str(marker).lower()
+            frame = generate_fork_frame(
+                self._time, int(self.config.width), int(self.config.height), marker=marker
+            )
+        else:
+            frame = generate_synthetic_frame(
+                self._time, int(self.config.width), int(self.config.height)
+            )
         self._time += 1.0 / self._fps
         time.sleep(1.0 / self._fps)  # pace the feed at the configured fps
         return True, frame
@@ -292,7 +300,11 @@ class SyntheticGrabber(FrameGrabber):
         self._running = False
 
     def describe(self) -> str:
-        return f"synthetic demo feed ({int(self.config.width)}x{int(self.config.height)} @ {self._fps} fps)"
+        scene = str(getattr(self.config, "synthetic_scene", "line")).lower()
+        return (
+            f"synthetic {scene} demo feed "
+            f"({int(self.config.width)}x{int(self.config.height)} @ {self._fps} fps)"
+        )
 
 
 _GRABBER_CLASSES = {
