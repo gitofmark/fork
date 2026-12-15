@@ -1,0 +1,8 @@
+# Desktop (Windows / macOS / Linux x86_64)
+numpy>=1.21
+opencv-python>=4.5
+
+# Raspberry Pi: instead of the pip OpenCV wheel install the distro package
+# (the pip wheel has no GStreamer/libcamera support):
+#   sudo apt install -y python3-opencv python3-picamera2 python3-lgpio gstreamer1.0-libcamera
+# then:  pip install -e . --no-deps

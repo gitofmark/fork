@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subedar-vision"
+dynamic = ["version"]
+description = "Modular monocular vision, line-following and motor-control framework for Raspberry Pi, Linux and Windows."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.21",
+    # Desktop platforms get the GUI build of OpenCV so cv2.imshow works.
+    "opencv-python>=4.5; platform_system == 'Windows'",
+    "opencv-python>=4.5; platform_system == 'Darwin'",
+    # Non-ARM Linux (x86_64 dev machines): GUI build too.
+    "opencv-python>=4.5; platform_system == 'Linux' and platform_machine not in 'aarch64 armv7l armv6l'",
+    # NOTE: on Raspberry Pi (aarch64 / armv7l Linux) OpenCV is intentionally NOT a pip
+    # dependency. Install the distro build instead:  sudo apt install python3-opencv
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "build>=0.10"]
+
+[project.scripts]
+subedar-vision = "subedar_vision.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "subedar_vision.__version__"}
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["subedar_vision_bridge"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
